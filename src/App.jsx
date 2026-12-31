@@ -18,13 +18,16 @@ function finalizeSections(sections, unitCount) {
     .sort((a, b) => a.start - b.start || a._i - b._i)
   return sorted.map((s, i) => {
     let end = unitCount - 1
+    let readEnd = end
     for (let j = i + 1; j < sorted.length; j++) {
       if (sorted[j].level <= s.level) {
         end = Math.max(s.start, sorted[j].start - 1)
+        // the next chapter starts partway down a page: this one finishes on that page
+        readEnd = sorted[j].midPage ? sorted[j].start : end
         break
       }
     }
-    return { title: s.title, level: s.level, start: s.start, end }
+    return { title: s.title, level: s.level, start: s.start, end, readEnd }
   })
 }
 
@@ -68,7 +71,7 @@ async function parsePdf(file, onProgress) {
       })
     }
     rows.sort((a, b) => b.y - a.y)
-    const lines = rows.map((r) => joinRuns(r.parts)).filter(Boolean)
+    const lines = rows.map((r) => ({ y: r.y, s: joinRuns(r.parts) })).filter((l) => l.s)
     pages.push(lines)
     onProgress?.(p / pdf.numPages)
   }
@@ -79,7 +82,7 @@ async function parsePdf(file, onProgress) {
   const norm = (l) => (CHAPTER_LINE.test(l) ? l.toLowerCase() : l.toLowerCase().replace(/\d+/g, '#'))
   const counts = new Map()
   pages.forEach((lines) => {
-    const cand = new Set([...lines.slice(0, 2), ...lines.slice(-2)].map(norm))
+    const cand = new Set([...lines.slice(0, 2), ...lines.slice(-2)].map((l) => norm(l.s)))
     cand.forEach((c) => counts.set(c, (counts.get(c) || 0) + 1))
   })
   const threshold = Math.max(3, Math.floor(pdf.numPages * 0.3))
@@ -87,12 +90,20 @@ async function parsePdf(file, onProgress) {
     [...counts].filter(([k, v]) => v >= threshold && k.length > 0).map(([k]) => k)
   )
 
-  const units = pages.map((lines, i) => ({
+  const bodies = pages.map((lines) =>
+    lines.filter((l, n) => !((n < 2 || n >= lines.length - 2) && repeated.has(norm(l.s))))
+  )
+  const units = bodies.map((lines, i) => ({
     label: `Page ${i + 1}`,
-    text: lines
-      .filter((l, n) => !((n < 2 || n >= lines.length - 2) && repeated.has(norm(l))))
-      .join(' '),
+    text: lines.map((l) => l.s).join(' '),
   }))
+
+  // Does an outline entry point below other text on its page?
+  const startsMidPage = (idx, dest) => {
+    const top = dest[1]?.name === 'XYZ' ? dest[3] : /^FitB?H$/.test(dest[1]?.name) ? dest[2] : null
+    if (typeof top !== 'number') return false
+    return (bodies[idx] || []).some((l) => l.y > top + 2 && !CHAPTER_LINE.test(l.s))
+  }
 
   if (!units.some((u) => u.text.trim())) {
     pdf.destroy().catch(() => {})
@@ -107,14 +118,18 @@ async function parsePdf(file, onProgress) {
       const walk = async (items, level) => {
         for (const it of items) {
           let idx = null
+          let midPage = false
           try {
             let dest = it.dest
             if (typeof dest === 'string') dest = await pdf.getDestination(dest)
-            if (dest && dest[0] != null) idx = await pdf.getPageIndex(dest[0])
+            // some PDFs store a plain page number instead of a page reference
+            if (Number.isInteger(dest?.[0])) idx = dest[0] < units.length ? dest[0] : null
+            else if (dest?.[0]) idx = await pdf.getPageIndex(dest[0])
+            if (idx != null) midPage = startsMidPage(idx, dest)
           } catch {
             /* ignore unresolved destinations */
           }
-          if (idx != null) sections.push({ title: (it.title || 'Untitled').trim(), start: idx, level })
+          if (idx != null) sections.push({ title: (it.title || 'Untitled').trim(), start: idx, level, midPage })
           // children of an unresolvable entry take its place instead of
           // hanging off whatever level-0 section came before it
           if (it.items?.length) {
@@ -413,10 +428,11 @@ export default function App() {
 
   const jump = (delta) => setIdx((i) => Math.min(Math.max(i + delta, 0), Math.max(total - 1, 0)))
 
-  const startAt = (unit, offset = 0) => {
+  // Read from `unit` to the end of `r`, and show `r` in the page boxes.
+  const startAt = (unit, offset, r) => {
     if (!book) return
-    const last = book.units.length - 1
-    const end = range.end >= unit ? range.end : last // section clicks ignore the global start
+    const { end } = r
+    setRange(r)
     setRun({ start: unit, end })
     setIdx(offset)
     // picture-only pages have nothing to play
@@ -424,7 +440,12 @@ export default function App() {
     setDrawer(false)
   }
 
-  const startRange = () => startAt(range.start, 0)
+  const startRange = () => startAt(range.start, 0, range)
+  const startSection = (s) => startAt(s.start, 0, { start: s.start, end: s.readEnd })
+  const startBookmark = (b) => {
+    const inRange = b.unit >= range.start && b.unit <= range.end
+    startAt(b.unit, b.offset, inRange ? range : { start: b.unit, end: book.units.length - 1 })
+  }
 
   const togglePlay = () => {
     if (!book) return
@@ -544,7 +565,7 @@ export default function App() {
           )}
           <button
             className={`sec ghost ${s.level > 0 ? 'child' : ''} ${active ? 'active' : ''}`}
-            onClick={() => startAt(s.start, 0)}
+            onClick={() => startSection(s)}
           >
             <span className="label">{s.title}</span>
           </button>
@@ -592,7 +613,7 @@ export default function App() {
                 <h3 style={{ margin: '18px 6px 10px' }}>Bookmarks</h3>
                 {bookmarks.map((b, i) => (
                   <div className="bm" key={i} style={{ marginBottom: 6 }}>
-                    <button className="ghost" onClick={() => startAt(b.unit, b.offset)}>
+                    <button className="ghost" onClick={() => startBookmark(b)}>
                       {b.label}: {b.snippet}…
                     </button>
                     <button className="ghost" onClick={() => removeBookmark(i)} aria-label="Delete bookmark">
