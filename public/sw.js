@@ -12,8 +12,12 @@ self.addEventListener('install', (event) => {
   )
 })
 
-// A new version takes over once every open copy of the app is closed, so a page
-// that is in use never loses the files it was loaded with.
+// A new version takes over when "Update ready" is tapped, or once every open copy
+// of the app is closed.
+self.addEventListener('message', (event) => {
+  if (event.data === 'apply-update') self.skipWaiting()
+})
+
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     (async () => {

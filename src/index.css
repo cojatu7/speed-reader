@@ -201,6 +201,18 @@ input[type="range"] { width: 100%; accent-color: var(--accent); }
 }
 .error span { min-width: 0; }
 
+.update {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 6px 6px 14px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.update button { flex-shrink: 0; }
+
 /* Focus mode */
 .focus { --bg: #000; }
 .focus .topbar { display: none; }

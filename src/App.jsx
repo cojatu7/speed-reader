@@ -1,7 +1,8 @@
-import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react'
+import React, { useState, useRef, useEffect, useMemo, useCallback, useSyncExternalStore } from 'react'
 import * as pdfjsLib from 'pdfjs-dist'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import JSZip from 'jszip'
+import { applyUpdate, subscribe, updateReady } from './updates.js'
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl
 
@@ -304,6 +305,7 @@ export default function App() {
   const [bookId, setBookId] = useState('')
   const [loading, setLoading] = useState(null) // {name, pct}
   const [error, setError] = useState('')
+  const hasUpdate = useSyncExternalStore(subscribe, updateReady)
 
   const [wpm, setWpm] = useState(() => loadJSON('sr:wpm', 300))
   const [chunk, setChunk] = useState(() => loadJSON('sr:chunk', 1))
@@ -631,6 +633,23 @@ export default function App() {
             <button className="exitfocus ghost" onClick={() => setFocus(false)}>
               Exit focus
             </button>
+          )}
+
+          {hasUpdate && !focus && !loading && (
+            <div className="update" role="status">
+              <span>
+                Update ready.{book && ' Your place is saved, but you will need to open this book again.'}
+              </span>
+              <button
+                className="primary"
+                onClick={() => {
+                  setPlaying(false) // pausing saves the exact position
+                  applyUpdate()
+                }}
+              >
+                Update now
+              </button>
+            </div>
           )}
 
           {loading && (
