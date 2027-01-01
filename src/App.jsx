@@ -234,6 +234,8 @@ async function parseEpub(file, onProgress) {
 /* Helpers                                                             */
 /* ------------------------------------------------------------------ */
 
+const TIMER_MS = 60000 // "Pause every minute"
+
 const tokenize = (t) => t.split(/\s+/).filter(Boolean)
 
 function pivotIndex(w) {
@@ -314,6 +316,11 @@ export default function App() {
   const [idx, setIdx] = useState(0)
   const [playing, setPlaying] = useState(false)
 
+  const [timerOn, setTimerOn] = useState(() => loadJSON('sr:timer', false))
+  const [timerLeft, setTimerLeft] = useState(TIMER_MS)
+  const [timerKey, setTimerKey] = useState(0) // changes whenever a fresh minute should start
+  const timer = useRef({ key: 0, left: TIMER_MS })
+
   const [focus, setFocus] = useState(false)
   const [drawer, setDrawer] = useState(false)
   const [collapsed, setCollapsed] = useState(() => new Set())
@@ -324,6 +331,7 @@ export default function App() {
 
   useEffect(() => saveJSON('sr:wpm', wpm), [wpm])
   useEffect(() => saveJSON('sr:chunk', chunk), [chunk])
+  useEffect(() => saveJSON('sr:timer', timerOn), [timerOn])
 
   const words = useMemo(() => {
     const w = []
@@ -361,6 +369,7 @@ export default function App() {
       setRange({ start: 0, end: last })
       setBookmarks(loadJSON(`sr:bm:${id}`, []))
       setCollapsed(new Set())
+      setTimerKey((k) => k + 1)
       stats.current = { words: 0, ms: 0 }
       if (saved && saved.unit <= last) {
         setRun({ start: saved.unit, end: last })
@@ -394,6 +403,31 @@ export default function App() {
     }, delay)
     return () => clearTimeout(t)
   }, [playing, idx, wpm, chunk, total, current.length, currentText])
+
+  // reading timer: pause after a minute of reading. Pausing by hand holds the
+  // countdown; once it runs out, the next Play starts a new minute.
+  useEffect(() => {
+    const t = timer.current
+    if (t.key !== timerKey) {
+      t.key = timerKey
+      t.left = TIMER_MS
+      setTimerLeft(TIMER_MS)
+    }
+    if (!playing || !timerOn) return
+    if (t.left <= 0) t.left = TIMER_MS
+    setTimerLeft(t.left)
+    const deadline = Date.now() + t.left
+    const tick = () => {
+      t.left = Math.max(0, deadline - Date.now())
+      setTimerLeft(t.left)
+      if (!t.left) setPlaying(false)
+    }
+    const id = setInterval(tick, 200)
+    return () => {
+      clearInterval(id)
+      t.left = Math.max(0, deadline - Date.now())
+    }
+  }, [playing, timerOn, timerKey])
 
   // persist reading position
   useEffect(() => {
@@ -437,6 +471,7 @@ export default function App() {
     setRange(r)
     setRun({ start: unit, end })
     setIdx(offset)
+    setTimerKey((k) => k + 1)
     // picture-only pages have nothing to play
     setPlaying(book.units.slice(unit, end + 1).some((u) => u.text.trim()))
     setDrawer(false)
@@ -523,6 +558,9 @@ export default function App() {
   const unitWord = book?.kind === 'epub' ? 'Chapters' : 'Pages'
   const pct = total ? Math.round(((idx + 1) / total) * 100) : 0
   const minsLeft = total ? Math.max(0, Math.round((total - idx) / wpm)) : 0
+
+  const secsLeft = Math.ceil(timerLeft / 1000)
+  const timeUp = timerOn && !playing && timerLeft <= 0
 
   const renderWord = () => {
     if (!total) return <span className="hint" style={{ position: 'static' }}>No readable text on these pages</span>
@@ -690,7 +728,7 @@ export default function App() {
               <div className="display" onClick={togglePlay}>
                 <div className="guide" />
                 {renderWord()}
-                {total > 0 && <span className="hint">{playing ? 'Tap to pause' : 'Tap to play'}</span>}
+                {total > 0 && <span className="hint">{playing ? 'Tap to pause' : timeUp ? '1 minute done. Tap to keep going' : 'Tap to play'}</span>}
               </div>
 
               <div>
@@ -699,6 +737,11 @@ export default function App() {
                 </div>
                 <div className="meta" style={{ marginTop: 6 }}>
                   <span>{book.units[currentUnit]?.label}</span>
+                  {timerOn && (
+                    <span className="timer">
+                      ⏱ {Math.floor(secsLeft / 60)}:{String(secsLeft % 60).padStart(2, '0')}
+                    </span>
+                  )}
                   <span>
                     {pct}% · ~{minsLeft} min left
                   </span>
@@ -743,6 +786,22 @@ export default function App() {
                       {n}
                     </button>
                   ))}
+                </div>
+
+                <div className="row">
+                  <label>Pause every minute</label>
+                  <span className="spacer" />
+                  <button
+                    className={timerOn ? 'primary' : ''}
+                    aria-label="Pause every minute"
+                    aria-pressed={timerOn}
+                    onClick={() => {
+                      setTimerOn((on) => !on)
+                      setTimerKey((k) => k + 1)
+                    }}
+                  >
+                    {timerOn ? 'On' : 'Off'}
+                  </button>
                 </div>
 
                 <div className="row">

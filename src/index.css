@@ -160,6 +160,8 @@ input[type="range"] { width: 100%; accent-color: var(--accent); }
 .progress > div { height: 100%; background: var(--accent); }
 .meta { display: flex; justify-content: space-between; color: var(--muted); font-size: 0.85rem; }
 
+.timer { color: var(--text); font-variant-numeric: tabular-nums; }
+
 .controls { display: grid; grid-template-columns: 1fr 1.6fr 1fr; gap: 8px; }
 .panel {
   background: var(--panel);
